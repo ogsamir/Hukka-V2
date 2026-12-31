@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Virtual Hookah</title>
+<link href="https://fonts.googleapis.com/css2?family=Rozha+One&family=Mukta:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#1d1233;color:#f6e9d2;font-family:Mukta,sans-serif;text-align:center;padding:16px}
+h1{font:400 clamp(2rem,7vw,3.4rem) 'Rozha One',serif;margin:0;color:#e8b04b}
+#stage{position:relative;max-width:900px;margin:12px auto;border:3px solid #e8b04b;border-radius:200px 200px 12px 12px;overflow:hidden;background:#110a20}
+canvas{width:100%;display:block}
+button{font:600 1.1rem Mukta,sans-serif;background:#e8b04b;color:#1d1233;border:0;border-radius:8px;padding:10px 28px;cursor:pointer}
+#status{min-height:1.6em}
+</style>
+</head>
+<body>
+<h1>Virtual Hookah</h1>
+<p>Pinch the pipe, bring it to your mouth, hold, then move it away and open your mouth.</p>
+<button id="start">Start camera</button>
+<p id="status" role="status"></p>
+<div id="stage"><canvas id="c" width="640" height="480"></canvas></div>
+<p>Your video stays on your device. Nothing is uploaded.</p>
+
+<script type="module">
+import {FilesetResolver,HandLandmarker,FaceLandmarker} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const c=document.getElementById('c'),g=c.getContext('2d'),status=document.getElementById('status'),btn=document.getElementById('start');
+const video=document.createElement('video');video.playsInline=true;video.muted=true;
+const M='https://storage.googleapis.com/mediapipe-models/';
+let hands,face,smoke=[],charge=0,exhale=0,away=0,last=0,rings=[],nextRing=0;
+
+btn.onclick=async()=>{
+  btn.disabled=true;
+  try{
+    status.textContent='Opening camera…';
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'}});
+    await video.play();
+    status.textContent='Loading hand and face detection…';
+    const files=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    hands=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:M+'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:1});
+    face=await FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:M+'face_landmarker/face_landmarker/float16/1/face_landmarker.task'},runningMode:'VIDEO',numFaces:1});
+    c.width=video.videoWidth;c.height=video.videoHeight;
+    btn.hidden=true;
+    requestAnimationFrame(loop);
+  }catch(e){
+    status.textContent='Could not start: '+e.message+'. Allow camera access and open the page on localhost or https.';
+    btn.disabled=false;
+  }
+};
+
+// mirrored pixel position of a landmark
+const P=p=>({x:(1-p.x)*c.width,y:p.y*c.height});
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+function puff(x,y,n,vx,vy){
+  for(let i=0;i<n;i++)smoke.push({x,y,vx:vx+(Math.random()-.5)*2,vy:vy+(Math.random()-.5)*1.5,r:10+Math.random()*14,a:.45});
+}
+
+function ellipse(x,y,rx,ry,color){g.fillStyle=color;g.beginPath();g.ellipse(x,y,rx,ry,0,0,7);g.fill();}
+
+// horizontal shading that makes flat shapes look round
+function shade(w,dark,mid,light){
+  const q=g.createLinearGradient(-w,0,w,0);
+  [[0,dark],[.3,light],[.5,mid],[.85,dark],[1,mid]].forEach(a=>q.addColorStop(a[0],a[1]));
+  return q;
+}
+const metal=w=>shade(w,'#4a3210','#c79a3c','#fff1b8');
+function knob(y,rx,ry){ellipse(0,y,rx,ry,metal(rx));}
+function shape(d,fill){g.fillStyle=fill;g.fill(new Path2D(d));}
+
+function hookah(x,y,s,pulling,t){
+  g.save();g.translate(x,y);g.scale(s,s);
+  ellipse(0,0,66,9,'rgba(0,0,0,.45)');
+  const vase=new Path2D('M-14 -108 C-14 -80 -62 -70 -58 -36 C-56 -10 -36 0 -30 0 L30 0 C36 0 56 -10 58 -36 C62 -70 14 -80 14 -108Z');
+  g.fillStyle='rgba(190,230,255,.25)';g.fill(vase);
+  g.save();g.clip(vase);
+  g.fillStyle=shade(60,'rgba(10,60,110,.9)','rgba(30,130,180,.75)','rgba(150,220,240,.8)');g.fillRect(-65,-52,130,55);
+  ellipse(0,-52,58,6,'rgba(180,235,250,.6)');
+  g.fillStyle=metal(5);g.fillRect(-4,-110,8,92);
+  if(pulling)for(let i=0;i<22;i++){
+    const k=(t/500+i/22)%1;
+    ellipse(Math.sin(i*7)*(8+k*30),-18-k*34,2+i%3,2+i%3,'rgba(255,255,255,.85)');
+  }
+  g.restore();
+  g.strokeStyle='rgba(255,255,255,.6)';g.lineWidth=1.5;g.stroke(vase);
+  g.lineWidth=5;g.lineCap='round';g.beginPath();g.moveTo(-44,-52);g.quadraticCurveTo(-50,-30,-34,-10);g.stroke();
+  // collar, hose port and stem
+  knob(-108,21,8);g.fillStyle=metal(14);g.fillRect(-14,-130,28,22);knob(-130,19,6);
+  g.fillRect(8,-124,22,8);knob(-120,4,4);
+  g.fillStyle=metal(7);g.fillRect(-6,-252,12,122);
+  knob(-148,13,10);knob(-163,9,6);knob(-192,16,13);knob(-212,9,5);
+  // ash tray and clay bowl
+  ellipse(0,-230,46,9,metal(46));ellipse(0,-233,39,6,'#5c4014');
+  knob(-252,11,6);
+  shape('M-9 -254 C-10 -268 -24 -272 -23 -286 L23 -286 C24 -272 10 -268 9 -254Z',shade(24,'#4d1f10','#a4532f','#e09366'));
+  ellipse(0,-286,23,6,'#b9bcc2');
+  for(const cx of [-11,2,12]){
+    g.save();g.shadowColor='#ff5a00';g.shadowBlur=pulling?24:8;
+    g.fillStyle='#24201f';g.fillRect(cx-6,-296,11,10);
+    g.fillStyle=pulling?'#ffad33':'#c4420f';g.fillRect(cx-4,-292,7,4);g.restore();
+  }
+  g.restore();
+}
+
+function hose(x0,y0,e,s){
+  const path=new Path2D();path.moveTo(x0,y0);
+  path.bezierCurveTo(x0+150*s,y0+200*s,e.x-40*s,e.y+170*s,e.x+38*s,e.y+32*s);
+  g.lineCap='round';
+  for(const [width,color,dash] of [[14,'#3d0712',[]],[10,'#8e1630',[]],[10,'#d9a441',[2,9]],[3,'rgba(255,255,255,.25)',[]]]){
+    g.strokeStyle=color;g.lineWidth=width*s;g.setLineDash(dash.map(v=>v*s));g.stroke(path);
+  }
+  g.setLineDash([]);
+  g.save();g.translate(e.x,e.y);g.rotate(Math.atan2(32,38));
+  g.fillStyle='#6b3b1c';g.fillRect(14*s,-7*s,38*s,14*s);
+  g.fillStyle='#e8c06a';g.fillRect(0,-4*s,16*s,8*s);g.fillRect(46*s,-8*s,6*s,16*s);
+  g.restore();
+}
+
+// one bone: thick rounded ends, narrow shaft, soft ivory shading
+function bone(a,b,w){
+  const L=dist(a,b),r=Math.min(w,L*.3);
+  g.save();g.translate(a.x,a.y);g.rotate(Math.atan2(b.y-a.y,b.x-a.x));
+  const q=g.createLinearGradient(0,-r,0,r);
+  q.addColorStop(0,'#b9b6ae');q.addColorStop(.4,'#ffffff');q.addColorStop(1,'#a5a199');
+  g.fillStyle=q;g.shadowColor='rgba(0,0,0,.6)';g.shadowBlur=5;
+  g.beginPath();g.moveTo(r,-r*.9);
+  g.quadraticCurveTo(L/2,-r*.3,L-r,-r*.8);
+  g.bezierCurveTo(L+r*.5,-r*1.3,L+r*.5,-r*.1,L-r*.1,0);
+  g.bezierCurveTo(L+r*.5,r*.1,L+r*.5,r*1.3,L-r,r*.8);
+  g.quadraticCurveTo(L/2,r*.3,r,r*.9);
+  g.bezierCurveTo(-r*.5,r*1.3,-r*.5,r*.1,r*.1,0);
+  g.bezierCurveTo(-r*.5,-r*.1,-r*.5,-r*1.3,r,-r*.9);
+  g.fill();g.restore();
+}
+
+function handBones(lm){
+  const p=lm.map(P),w=dist(p[0],p[9])*.11;
+  for(const first of [1,5,9,13,17]){
+    let prev=p[0];
+    for(let i=first;i<first+4;i++){
+      bone(prev,p[i],w*(i===first?1:1-(i-first)*.16));
+      prev=p[i];
+    }
+  }
+  for(const [x,y] of [[-.5,0],[.5,0],[0,.4],[0,-.4]])ellipse(p[0].x+x*w*1.6,p[0].y+y*w*1.6,w*.7,w*.6,'#e9e6de');
+}
+
+function mouthBones(lm){
+  const pick=ids=>ids.map(i=>P(lm[i]));
+  const upper=pick([78,191,80,81,82,13,312,311,310,415,308]);
+  const lower=pick([78,95,88,178,87,14,317,402,318,324,308]);
+  const jaw=pick([132,58,172,136,150,149,176,148,152,377,400,378,379,365,397,288,361]);
+  const mw=dist(upper[0],upper[10]);
+  // jawbone
+  for(let i=0;i<jaw.length-1;i++)bone(jaw[i],jaw[i+1],mw*.09);
+  // dark mouth cavity
+  g.fillStyle='#1a0b0b';g.beginPath();
+  [...upper,...lower.slice().reverse()].forEach(p=>g.lineTo(p.x,p.y));
+  g.fill();
+  // teeth: upper row hangs down, lower row points up
+  const tw=mw/10;
+  for(const [row,dir] of [[upper,1],[lower,-1]]){
+    for(let i=1;i<10;i++){
+      const p=row[i],th=tw*(1.5-Math.abs(i-5)*.12);
+      g.save();g.translate(p.x,p.y);g.scale(1,dir);
+      const q=g.createLinearGradient(0,-th*.6,0,th);
+      q.addColorStop(0,'#c9c3b4');q.addColorStop(1,'#ffffff');
+      g.fillStyle=q;g.strokeStyle='#6e675a';g.lineWidth=1;
+      g.beginPath();g.roundRect(-tw*.48,-th*.6,tw*.96,th*1.2,tw*.35);g.fill();g.stroke();
+      g.restore();
+    }
+  }
+}
+
+function drawRings(){
+  rings=rings.filter(r=>r.a>.02);
+  for(const r of rings){
+    r.y+=r.vy;r.vy*=.99;r.r+=1.1;r.a*=.982;
+    for(const [width,alpha] of [[.55,.25],[.3,.45],[.12,.8]]){
+      g.strokeStyle=`rgba(245,243,255,${r.a*alpha})`;g.lineWidth=r.r*width;
+      g.beginPath();g.ellipse(r.x,r.y,r.r,r.r*.8,0,0,7);g.stroke();
+    }
+  }
+}
+
+function whiteLines(points,links){
+  g.save();g.strokeStyle='#fff';g.lineWidth=3;g.lineCap='round';
+  g.shadowColor='rgba(0,0,0,.8)';g.shadowBlur=4;g.beginPath();
+  for(const {start,end} of links){
+    const a=P(points[start]),b=P(points[end]);
+    g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);
+  }
+  g.stroke();
+  for(const i of new Set(links.flatMap(l=>[l.start,l.end]))){
+    const p=P(points[i]);ellipse(p.x,p.y,3,3,'#fff');
+  }
+  g.restore();
+}
+
+function loop(t){
+  const w=c.width,h=c.height,s=h/480;
+  g.save();g.translate(w,0);g.scale(-1,1);g.drawImage(video,0,0,w,h);g.restore();
+
+  const hand=hands.detectForVideo(video,t).landmarks[0];
+  const f=face.detectForVideo(video,t).faceLandmarks[0];
+  const dt=Math.min(t-last,100);last=t;
+
+  let tip=null,mouth=null,open=false,mw=40;
+  if(f){
+    const up=P(f[13]),low=P(f[14]),l=P(f[61]),r=P(f[291]);
+    mouth={x:(up.x+low.x)/2,y:(up.y+low.y)/2};
+    mw=dist(l,r);
+    open=dist(up,low)>mw*.18;
+  }
+  if(hand){
+    const a=P(hand[4]),b=P(hand[8]);
+    tip={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  }
+
+  const pulling=!!(tip&&mouth&&dist(tip,mouth)<mw*.9);
+  const bx=w*.14,by=h-14;
+  hookah(bx,by,s,pulling,t);
+  if(Math.random()<(pulling?.8:.25))puff(bx,by-295*s,1,0,-.6);
+
+  const end=tip||{x:bx+150*s,y:h-60*s};
+  hose(bx+28*s,by-120*s,end,s);
+  if(hand)whiteLines(hand,HandLandmarker.HAND_CONNECTIONS);
+  if(f)whiteLines(f,FaceLandmarker.FACE_LANDMARKS_LIPS);
+
+  if(pulling){charge=Math.min(1,charge+dt/3000);away=0;exhale=0;}
+  else if(charge>0){
+    away+=dt;
+    // exhale when the mouth opens, or after 2 seconds anyway
+    if((open&&away>200)||away>2000){exhale=charge*4500;charge=0;}
+  }
+  if(exhale>0&&mouth){
+    exhale-=dt;puff(mouth.x,mouth.y,9,0,.9);
+    // an O-shaped mouth makes rings quickly, otherwise one now and then
+    const round=f&&dist(P(f[13]),P(f[14]))>mw*.4;
+    if(t>nextRing){rings.push({x:mouth.x,y:mouth.y,r:mw*.3,vy:1.8,a:1});nextRing=t+(round?300:800);}
+  }
+
+  smoke=smoke.filter(p=>p.a>.01).slice(-1100);
+  for(const p of smoke){
+    p.x+=p.vx;p.y+=p.vy;p.vy-=.035;p.r+=.7;p.a*=.975;
+    const grd=g.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r);
+    grd.addColorStop(0,`rgba(235,232,245,${p.a})`);grd.addColorStop(1,'rgba(235,232,245,0)');
+    ellipse(p.x,p.y,p.r,p.r,grd);
+  }
+
+  drawRings();
+
+  g.fillStyle='rgba(0,0,0,.5)';g.fillRect(w*.3,h-24,w*.4,12);
+  g.fillStyle='#e8b04b';g.fillRect(w*.3,h-24,w*.4*charge,12);
+
+  status.textContent=!f?'Show your face to the camera':!hand?'Show your hand':pulling?'Pulling…':charge?'Open your mouth to blow smoke':exhale>0?'Nice cloud!':'Bring the pipe to your mouth';
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
